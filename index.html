@@ -239,7 +239,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
   <div class="card"><div class="head"><h2>Pemulihan data</h2></div><p class="hint">Impor backup JSON yang sebelumnya dibuat dari website ini. Data akan ditambahkan, bukan menimpa data lama.</p><input id="importFile" type="file" accept="application/json"><button id="importJson" class="secondary" style="margin-top:10px">Impor backup</button></div></div>
   <div class="notice" style="margin-top:14px">Data utama tetap tersimpan di Firebase. File backup hanya salinan tambahan. Simpan file backup di tempat yang aman.</div>
  </section>
- <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V30</p>
+ <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V31</p>
 </main></div>
 <div id="voucherCountReceipt" aria-hidden="true"></div>
 <div id="publicPreview" class="hidden">
@@ -256,7 +256,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
    <div class="head"><h2>Semua transaksi voucher</h2><span class="pill">HANYA LIHAT</span></div>
    <div id="publicDetails" class="tablewrap"></div>
   </section>
-  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V30</p>
+  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V31</p>
  </main>
 </div>
 <div id="toast" class="toast"></div>
@@ -499,36 +499,35 @@ async function sendVoucherPrinterBytes(bytes){
 }
 $('printVoucherCount').onclick=async()=>{
  try{
-  buildVoucherCountReceipt();
-  const grouped={};
+  const byId=new Map();
   for(const d of debts){
-   const qty=remainingQty(d.transactionId);if(qty<=0)continue;
-   const brand=String(d.brand||'').trim(),code=String(d.code||'').trim();
-   const type=String(d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok';
-   if(!brand||!code)continue;
-   const key=brand+'|'+type+'|'+code;grouped[key]=(grouped[key]||0)+qty;
+   const id=d.transactionId||'';
+   if(!byId.has(id))byId.set(id,{transactionId:id,items:[]});
+   byId.get(id).items.push({transactionId:id,brand:d.brand,code:d.code,qty:d.qty,total:d.total,unitPrice:d.unitPrice,voucherType:d.voucherType});
   }
-  const enc=new TextEncoder(),parts=[];
-  const add=s=>parts.push(...enc.encode(s));
-  add('\\x1b\\x40\\x1b\\x61\\x01\\x1b\\x45\\x01HITUNG VOUCHER\\n\\x1b\\x45\\x00UTANG VOUCHER\\nXFranky\\n'+new Date().toLocaleString('id-ID')+'\\n--------------------------------\\n');
-  let total=0;
-  for(const brand of countBrandOrder){
-   if(!Object.keys(grouped).some(k=>k.startsWith(brand+'|')))continue;
-   add('\\x1b\\x61\\x00\\x1b\\x45\\x01'+brand+'\\n\\x1b\\x45\\x00');
-   for(const type of ['Di luar','Tergosok']){
-    const rows=Object.entries(grouped).filter(([k,q])=>k.startsWith(brand+'|'+type+'|')&&q>0)
-     .map(([k,q])=>({code:k.split('|').slice(2).join('|'),qty:q}))
-     .sort((a,b)=>(initial[brand]||[]).indexOf(a.code)-(initial[brand]||[]).indexOf(b.code));
-    if(!rows.length)continue;
-    add('\\n'+type.toUpperCase()+'\\n');
-    let subtotal=0;
-    for(const r of rows){add(r.code+'                         '+r.qty+'\\n');subtotal+=r.qty}
-    total+=subtotal;add('Subtotal: '+subtotal+'\\n');
+  // Gunakan format ringkasan yang sama dengan teks WhatsApp, lalu cetak sebagai teks biasa.
+  const summary=voucherSummary([...byId.values()],payments);
+  const encoder=new TextEncoder(),bytes=[0x1b,0x40,0x1b,0x61,0x00];
+  const pushText=s=>bytes.push(...encoder.encode(s));
+  pushText('HITUNG VOUCHER\nXFranky\n'+new Date().toLocaleString('id-ID')+'\n');
+  bytes.push(0x1b,0x45,0x01);pushText('--------------------------------\n');bytes.push(0x1b,0x45,0x00);
+  for(const rawLine of summary.split('\n')){
+   const isHeading=/^\*.*\*:$/.test(rawLine);
+   const line=rawLine.replace(/\*/g,'');
+   if(isHeading)bytes.push(0x1b,0x45,0x01);
+   // Lebar aman untuk printer thermal 58 mm (sekitar 32 karakter).
+   const width=32;
+   if(line.length===0)pushText('\n');
+   else {
+    for(let i=0;i<line.length;i+=width)pushText(line.slice(i,i+width)+'\n');
    }
+   if(isHeading)bytes.push(0x1b,0x45,0x00);
   }
-  add('--------------------------------\\nTOTAL VOUCHER: '+total+'\\n\\n\\n\\x1d\\x56\\x41\\x03');
-  await sendVoucherPrinterBytes(new Uint8Array(parts));
-  toast('Struk berhasil dikirim ke printer.');
+  bytes.push(0x1b,0x45,0x01);pushText('--------------------------------\n');bytes.push(0x1b,0x45,0x00);
+  pushText('        XFranky\n\n\n');
+  bytes.push(0x1d,0x56,0x41,0x03);
+  await sendVoucherPrinterBytes(new Uint8Array(bytes));
+  toast('Teks ringkasan berhasil dikirim ke printer.');
  }catch(e){toast(e.message||'Gagal mencetak struk.');}
 };
 
