@@ -141,6 +141,21 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
 .count-list{display:flex;flex-direction:column;gap:7px}
 .count-row{display:flex;align-items:center;justify-content:space-between;background:var(--soft);padding:10px 12px;border-radius:9px;font-size:14px}
 .count-row b{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
+
+#voucherCountReceipt{display:none}
+@media print{
+ @page{size:58mm auto;margin:3mm}
+ body *{visibility:hidden!important}
+ #voucherCountReceipt,#voucherCountReceipt *{visibility:visible!important}
+ #voucherCountReceipt{display:block!important;position:absolute;left:0;top:0;width:52mm;color:#000!important;background:#fff!important;font-family:monospace,monospace;font-size:10px;line-height:1.35}
+ #voucherCountReceipt h2{font-size:13px;text-align:center;margin:0 0 5px}
+ #voucherCountReceipt .receipt-center{text-align:center}
+ #voucherCountReceipt .receipt-rule{border-top:1px dashed #000;margin:5px 0}
+ #voucherCountReceipt .receipt-brand{font-weight:bold;margin-top:6px}
+ #voucherCountReceipt .receipt-type{font-weight:bold;margin:4px 0 2px}
+ #voucherCountReceipt .receipt-row{display:flex;justify-content:space-between;gap:4px}
+ #voucherCountReceipt .receipt-total{font-weight:bold}
+}
 </style>
 </head>
 <body>
@@ -210,7 +225,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
    <div class="head"><h2>Hitung stok voucher</h2><span class="pill">Hitung fisik</span></div>
    <p class="hint">Daftar ini mengambil jumlah voucher yang masih belum lunas dari transaksi. Setiap transaksi atau pembayaran baru akan memperbarui hitungan otomatis.</p>
    <div id="voucherCountList"></div>
-   <div class="actions" style="margin-top:14px"><button type="button" class="secondary" id="clearVoucherCount">Info hitungan</button></div>
+   <div class="actions" style="margin-top:14px"><button type="button" id="printVoucherCount">Cetak struk hitungan</button><button type="button" class="secondary" id="clearVoucherCount">Info hitungan</button></div>
   </div>
  </section>
  <section id="tab-prices" class="hidden">
@@ -224,8 +239,9 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
   <div class="card"><div class="head"><h2>Pemulihan data</h2></div><p class="hint">Impor backup JSON yang sebelumnya dibuat dari website ini. Data akan ditambahkan, bukan menimpa data lama.</p><input id="importFile" type="file" accept="application/json"><button id="importJson" class="secondary" style="margin-top:10px">Impor backup</button></div></div>
   <div class="notice" style="margin-top:14px">Data utama tetap tersimpan di Firebase. File backup hanya salinan tambahan. Simpan file backup di tempat yang aman.</div>
  </section>
- <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V28</p>
+ <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V29</p>
 </main></div>
+<div id="voucherCountReceipt" aria-hidden="true"></div>
 <div id="publicPreview" class="hidden">
  <header class="top"><div class="topin"><div class="brand">UTANG VOUCHER<span>PREVIEW DAFTAR UTANG</span></div><span class="pill">HANYA LIHAT</span></div></header>
  <main class="shell public-shell">
@@ -240,7 +256,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
    <div class="head"><h2>Semua transaksi voucher</h2><span class="pill">HANYA LIHAT</span></div>
    <div id="publicDetails" class="tablewrap"></div>
   </section>
-  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V28</p>
+  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V29</p>
  </main>
 </div>
 <div id="toast" class="toast"></div>
@@ -419,6 +435,34 @@ function renderVoucherCount(){
  }).join('');
 }
 $('clearVoucherCount').onclick=()=>toast('Hitung Voucher mengikuti transaksi aktif dan diperbarui otomatis. Untuk mengubah jumlah, ubah transaksi atau catatan pembayaran.');
+function buildVoucherCountReceipt(){
+ const grouped={};
+ for(const d of debts){
+  const qty=remainingQty(d.transactionId);
+  if(qty<=0)continue;
+  const brand=String(d.brand||'').trim(),code=String(d.code||'').trim();
+  const type=String(d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok';
+  if(!brand||!code)continue;
+  const key=brand+'|'+type+'|'+code;
+  grouped[key]=(grouped[key]||0)+qty;
+ }
+ const brands=countBrandOrder.filter(b=>Object.keys(grouped).some(k=>k.startsWith(b+'|')));
+ const stamp=new Date().toLocaleString('id-ID');
+ let total=0;
+ let body=brands.map(brand=>{
+  const sections=['Di luar','Tergosok'].map(type=>{
+   const rows=Object.entries(grouped).filter(([key,qty])=>key.startsWith(brand+'|'+type+'|')&&qty>0)
+    .map(([key,qty])=>({code:key.split('|').slice(2).join('|'),qty}))
+    .sort((a,b)=>(initial[brand]||[]).indexOf(a.code)-(initial[brand]||[]).indexOf(b.code));
+   if(!rows.length)return '';
+   const sum=rows.reduce((s,r)=>s+r.qty,0);total+=sum;
+   return `<div class="receipt-type">${type.toUpperCase()}</div>${rows.map(r=>`<div class="receipt-row"><span>${safe(r.code)}</span><span>${r.qty}</span></div>`).join('')}<div class="receipt-row receipt-total"><span>Subtotal</span><span>${sum}</span></div>`;
+  }).join('');
+  return `<div class="receipt-brand">${safe(brand)}</div>${sections}`;
+ }).join('');
+ $('voucherCountReceipt').innerHTML=`<h2>HITUNG VOUCHER</h2><div class="receipt-center">UTANG VOUCHER<br>XFranky<br>${safe(stamp)}</div><div class="receipt-rule"></div>${body||'Belum ada voucher tersisa.'}<div class="receipt-rule"></div><div class="receipt-row receipt-total"><span>TOTAL VOUCHER</span><span>${total}</span></div><div class="receipt-rule"></div><div class="receipt-center">*** TERIMA KASIH ***</div>`;
+}
+$('printVoucherCount').onclick=()=>{buildVoucherCountReceipt();window.print()};
 function renderPrices(){const brandOrder=Object.keys(initial);const rows=products.slice().sort((a,b)=>brandOrder.indexOf(a.brand)-brandOrder.indexOf(b.brand)||(initial[a.brand]||[]).indexOf(a.code)-(initial[b.brand]||[]).indexOf(b.code)).map(p=>`<tr><td><b>${safe(p.brand)}</b></td><td>${safe(p.code)}</td><td><b>${rupiah(priceFor(p))}</b></td><td><div class="actions"><button class="small secondary" data-edit="${p.id}">Edit</button><button class="small danger" data-delprod="${p.id}">Hapus</button></div></td></tr>`).join('');$('priceList').innerHTML=rows?`<table class="price-table"><thead><tr><th>Merek</th><th>Nominal</th><th>Harga</th><th></th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada harga.</div>'}
 function renderRecent(){const rows=debts.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,6).map(d=>`<tr><td><b>${safe(d.transactionId)}</b></td><td>${safe(d.brand)} ${safe(d.code)}</td><td>${rupiah(d.total)}</td><td><span class="pill ${remaining(d.transactionId)<=0?'green':'orange'}">${remaining(d.transactionId)<=0?'Lunas':'Berjalan'}</span></td></tr>`).join('');$('recentList').innerHTML=rows?`<div class="tablewrap"><table><thead><tr><th>ID</th><th>Voucher</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="empty">Belum ada aktivitas.</div>'}
 function go(tab){document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));['dashboard','transactions','payments','counting','prices','reports'].forEach(t=>$('tab-'+t).classList.toggle('hidden',t!==tab))}
