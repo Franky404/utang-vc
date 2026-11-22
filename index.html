@@ -225,7 +225,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
    <div class="head"><h2>Hitung stok voucher</h2><span class="pill">Hitung fisik</span></div>
    <p class="hint">Daftar ini mengambil jumlah voucher yang masih belum lunas dari transaksi. Setiap transaksi atau pembayaran baru akan memperbarui hitungan otomatis.</p>
    <div id="voucherCountList"></div>
-   <div class="actions" style="margin-top:14px"><button type="button" id="printVoucherCount">Cetak struk hitungan</button><button type="button" class="secondary" id="clearVoucherCount">Info hitungan</button></div>
+   <div class="actions" style="margin-top:14px"><button type="button" class="secondary" id="connectVoucherPrinter">Sambungkan Printer BLE</button><button type="button" id="printVoucherCount">Cetak ke Printer Bluetooth</button><button type="button" class="secondary" id="clearVoucherCount">Info hitungan</button></div><p class="hint" id="voucherPrinterStatus">Printer belum tersambung.</p>
   </div>
  </section>
  <section id="tab-prices" class="hidden">
@@ -239,7 +239,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
   <div class="card"><div class="head"><h2>Pemulihan data</h2></div><p class="hint">Impor backup JSON yang sebelumnya dibuat dari website ini. Data akan ditambahkan, bukan menimpa data lama.</p><input id="importFile" type="file" accept="application/json"><button id="importJson" class="secondary" style="margin-top:10px">Impor backup</button></div></div>
   <div class="notice" style="margin-top:14px">Data utama tetap tersimpan di Firebase. File backup hanya salinan tambahan. Simpan file backup di tempat yang aman.</div>
  </section>
- <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V29</p>
+ <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V30</p>
 </main></div>
 <div id="voucherCountReceipt" aria-hidden="true"></div>
 <div id="publicPreview" class="hidden">
@@ -256,7 +256,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
    <div class="head"><h2>Semua transaksi voucher</h2><span class="pill">HANYA LIHAT</span></div>
    <div id="publicDetails" class="tablewrap"></div>
   </section>
-  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V29</p>
+  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V30</p>
  </main>
 </div>
 <div id="toast" class="toast"></div>
@@ -462,7 +462,76 @@ function buildVoucherCountReceipt(){
  }).join('');
  $('voucherCountReceipt').innerHTML=`<h2>HITUNG VOUCHER</h2><div class="receipt-center">UTANG VOUCHER<br>XFranky<br>${safe(stamp)}</div><div class="receipt-rule"></div>${body||'Belum ada voucher tersisa.'}<div class="receipt-rule"></div><div class="receipt-row receipt-total"><span>TOTAL VOUCHER</span><span>${total}</span></div><div class="receipt-rule"></div><div class="receipt-center">*** TERIMA KASIH ***</div>`;
 }
-$('printVoucherCount').onclick=()=>{buildVoucherCountReceipt();window.print()};
+
+let voucherPrinterDevice=null,voucherPrinterCharacteristic=null;
+const BLE_SERVICES=['0000ffe0-0000-1000-8000-00805f9b34fb','000018f0-0000-1000-8000-00805f9b34fb','49535343-fe7d-4ae5-8fa9-9fafd205e455'];
+const BLE_CHARS=['0000ffe1-0000-1000-8000-00805f9b34fb','00002af1-0000-1000-8000-00805f9b34fb','49535343-8841-43f4-a8d4-ecbe34729bb3'];
+$('connectVoucherPrinter').onclick=async()=>{
+ try{
+  if(!navigator.bluetooth){toast('Browser ini tidak mendukung Bluetooth BLE. Gunakan Chrome Android.');return}
+  $('voucherPrinterStatus').textContent='Memilih printer Bluetooth...';
+  voucherPrinterDevice=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:BLE_SERVICES});
+  const server=await voucherPrinterDevice.gatt.connect();
+  let found=null;
+  for(const sid of BLE_SERVICES){
+   try{
+    const service=await server.getPrimaryService(sid);
+    for(const cid of BLE_CHARS){try{found=await service.getCharacteristic(cid);break}catch(e){}}
+    if(found)break;
+   }catch(e){}
+  }
+  if(!found)throw new Error('Layanan cetak BLE tidak ditemukan pada printer ini.');
+  voucherPrinterCharacteristic=found;
+  voucherPrinterDevice.addEventListener('gattserverdisconnected',()=>{$('voucherPrinterStatus').textContent='Printer terputus. Sambungkan kembali.';voucherPrinterCharacteristic=null});
+  $('voucherPrinterStatus').textContent='Terhubung: '+voucherPrinterDevice.name;
+  toast('Printer berhasil disambungkan.');
+ }catch(e){$('voucherPrinterStatus').textContent='Gagal menyambungkan: '+(e.message||e);toast('Tidak berhasil menyambungkan printer.')}
+};
+async function sendVoucherPrinterBytes(bytes){
+ if(!voucherPrinterCharacteristic)throw new Error('Sambungkan printer terlebih dahulu.');
+ const chunkSize=180;
+ for(let i=0;i<bytes.length;i+=chunkSize){
+  const part=bytes.slice(i,i+chunkSize);
+  if(voucherPrinterCharacteristic.writeValueWithoutResponse)await voucherPrinterCharacteristic.writeValueWithoutResponse(part);
+  else if(voucherPrinterCharacteristic.writeValue)await voucherPrinterCharacteristic.writeValue(part);
+  else throw new Error('Printer tidak mendukung penulisan data BLE.');
+ }
+}
+$('printVoucherCount').onclick=async()=>{
+ try{
+  buildVoucherCountReceipt();
+  const grouped={};
+  for(const d of debts){
+   const qty=remainingQty(d.transactionId);if(qty<=0)continue;
+   const brand=String(d.brand||'').trim(),code=String(d.code||'').trim();
+   const type=String(d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok';
+   if(!brand||!code)continue;
+   const key=brand+'|'+type+'|'+code;grouped[key]=(grouped[key]||0)+qty;
+  }
+  const enc=new TextEncoder(),parts=[];
+  const add=s=>parts.push(...enc.encode(s));
+  add('\\x1b\\x40\\x1b\\x61\\x01\\x1b\\x45\\x01HITUNG VOUCHER\\n\\x1b\\x45\\x00UTANG VOUCHER\\nXFranky\\n'+new Date().toLocaleString('id-ID')+'\\n--------------------------------\\n');
+  let total=0;
+  for(const brand of countBrandOrder){
+   if(!Object.keys(grouped).some(k=>k.startsWith(brand+'|')))continue;
+   add('\\x1b\\x61\\x00\\x1b\\x45\\x01'+brand+'\\n\\x1b\\x45\\x00');
+   for(const type of ['Di luar','Tergosok']){
+    const rows=Object.entries(grouped).filter(([k,q])=>k.startsWith(brand+'|'+type+'|')&&q>0)
+     .map(([k,q])=>({code:k.split('|').slice(2).join('|'),qty:q}))
+     .sort((a,b)=>(initial[brand]||[]).indexOf(a.code)-(initial[brand]||[]).indexOf(b.code));
+    if(!rows.length)continue;
+    add('\\n'+type.toUpperCase()+'\\n');
+    let subtotal=0;
+    for(const r of rows){add(r.code+'                         '+r.qty+'\\n');subtotal+=r.qty}
+    total+=subtotal;add('Subtotal: '+subtotal+'\\n');
+   }
+  }
+  add('--------------------------------\\nTOTAL VOUCHER: '+total+'\\n\\n\\n\\x1d\\x56\\x41\\x03');
+  await sendVoucherPrinterBytes(new Uint8Array(parts));
+  toast('Struk berhasil dikirim ke printer.');
+ }catch(e){toast(e.message||'Gagal mencetak struk.');}
+};
+
 function renderPrices(){const brandOrder=Object.keys(initial);const rows=products.slice().sort((a,b)=>brandOrder.indexOf(a.brand)-brandOrder.indexOf(b.brand)||(initial[a.brand]||[]).indexOf(a.code)-(initial[b.brand]||[]).indexOf(b.code)).map(p=>`<tr><td><b>${safe(p.brand)}</b></td><td>${safe(p.code)}</td><td><b>${rupiah(priceFor(p))}</b></td><td><div class="actions"><button class="small secondary" data-edit="${p.id}">Edit</button><button class="small danger" data-delprod="${p.id}">Hapus</button></div></td></tr>`).join('');$('priceList').innerHTML=rows?`<table class="price-table"><thead><tr><th>Merek</th><th>Nominal</th><th>Harga</th><th></th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada harga.</div>'}
 function renderRecent(){const rows=debts.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,6).map(d=>`<tr><td><b>${safe(d.transactionId)}</b></td><td>${safe(d.brand)} ${safe(d.code)}</td><td>${rupiah(d.total)}</td><td><span class="pill ${remaining(d.transactionId)<=0?'green':'orange'}">${remaining(d.transactionId)<=0?'Lunas':'Berjalan'}</span></td></tr>`).join('');$('recentList').innerHTML=rows?`<div class="tablewrap"><table><thead><tr><th>ID</th><th>Voucher</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="empty">Belum ada aktivitas.</div>'}
 function go(tab){document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));['dashboard','transactions','payments','counting','prices','reports'].forEach(t=>$('tab-'+t).classList.toggle('hidden',t!==tab))}
