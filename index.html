@@ -239,7 +239,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
   <div class="card"><div class="head"><h2>Pemulihan data</h2></div><p class="hint">Impor backup JSON yang sebelumnya dibuat dari website ini. Data akan ditambahkan, bukan menimpa data lama.</p><input id="importFile" type="file" accept="application/json"><button id="importJson" class="secondary" style="margin-top:10px">Impor backup</button></div></div>
   <div class="notice" style="margin-top:14px">Data utama tetap tersimpan di Firebase. File backup hanya salinan tambahan. Simpan file backup di tempat yang aman.</div>
  </section>
- <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V34</p>
+ <p class="hint" style="text-align:center;margin:22px 0">UTANG VOUCHER · XFranky · Data privat tersimpan di Firebase Authentication & Cloud Firestore · VERSI V35</p>
 </main></div>
 <div id="voucherCountReceipt" aria-hidden="true"></div>
 <div id="publicPreview" class="hidden">
@@ -256,7 +256,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
    <div class="head"><h2>Semua transaksi voucher</h2><span class="pill">HANYA LIHAT</span></div>
    <div id="publicDetails" class="tablewrap"></div>
   </section>
-  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V34</p>
+  <p class="hint" style="text-align:center;margin:18px 0">Link ini hanya menampilkan ringkasan utang. Tidak ada akses admin, edit, hapus, atau pembayaran. · VERSI V35</p>
  </main>
 </div>
 <div id="toast" class="toast"></div>
@@ -377,7 +377,7 @@ async function seedKabelSPPrices(){
  await setDoc(markerRef,{version:17,completedAt:serverTimestamp()});
 }
 function priceFor(p){return Number(p.price??(Number(p.scratched)||Number(p.outside)||0))||0}
-const PRICE_ORDER_KEY='utangVoucherPriceOrderV34';
+const PRICE_ORDER_KEY='utangVoucherPriceOrderV35';
 function productOrderIds(){try{return JSON.parse(localStorage.getItem(PRICE_ORDER_KEY)||'[]')}catch{return []}}
 function orderedProducts(brand){const ids=productOrderIds(),list=products.filter(p=>p.brand===brand);return list.sort((a,b)=>{const ia=ids.indexOf(a.id),ib=ids.indexOf(b.id);if(ia>=0||ib>=0)return (ia<0?999999:ia)-(ib<0?999999:ib);return (initial[brand]||[]).indexOf(a.code)-(initial[brand]||[]).indexOf(b.code)})}
 function currentProduct(d){return products.find(p=>p.id===d.productId)||null}
@@ -544,7 +544,7 @@ function renderPrices(){const brandOrder=Object.keys(initial);const rows=product
 function bindPriceDrag(){const body=$('priceList').querySelector('tbody');if(!body)return;let dragged=null;body.querySelectorAll('[data-price-row]').forEach(row=>{row.addEventListener('dragstart',e=>{dragged=row;row.style.opacity='.45;e.dataTransfer.effectAllowed='move'});row.addEventListener('dragend',()=>{row.style.opacity='';dragged=null});row.addEventListener('dragover',e=>{e.preventDefault();if(!dragged||dragged===row)return;const r=row.getBoundingClientRect();body.insertBefore(dragged,e.clientY<r.top+r.height/2?row:row.nextSibling)});row.addEventListener('drop',e=>{e.preventDefault();const ids=[...body.querySelectorAll('[data-price-row]')].map(x=>x.dataset.priceRow);localStorage.setItem(PRICE_ORDER_KEY,JSON.stringify(ids));renderProductOptions();renderVoucherCount();toast('Urutan harga voucher disimpan.')})})}
 function renderRecent(){const rows=debts.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,6).map(d=>`<tr><td><b>${safe(d.transactionId)}</b></td><td>${safe(displayBrand(d))} ${safe(displayCode(d))}</td><td>${rupiah(d.total)}</td><td><span class="pill ${remaining(d.transactionId)<=0?'green':'orange'}">${remaining(d.transactionId)<=0?'Lunas':'Berjalan'}</span></td></tr>`).join('');$('recentList').innerHTML=rows?`<div class="tablewrap"><table><thead><tr><th>ID</th><th>Voucher</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="empty">Belum ada aktivitas.</div>'}
 function go(tab){document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));['dashboard','transactions','payments','counting','prices','reports'].forEach(t=>$('tab-'+t).classList.toggle('hidden',t!==tab))}
-$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginBtn').disabled=true;$('loginBtn').textContent='Memeriksa akun...';try{await signInWithEmailAndPassword(auth,$('email').value.trim(),$('password').value)}catch(e){toast(e.code==='auth/invalid-credential'?'Email atau password salah.':e.code==='auth/too-many-requests'?'Terlalu banyak percobaan. Coba beberapa saat lagi.':'Login gagal: '+e.message)}finally{$('loginBtn').disabled=false;$('loginBtn').innerHTML='Masuk ke dashboard <span>→</span>'}};$('togglePassword').onclick=()=>{const p=$('password');p.type=p.type==='password'?'text':'password';$('togglePassword').textContent=p.type==='password'?'Lihat':'Tutup'};$('logoutBtn').onclick=()=>signOut(auth);
+$('loginForm').onsubmit=async e=>{e.preventDefault();sessionStorage.removeItem('utangVoucherAwayAt');$('loginBtn').disabled=true;$('loginBtn').textContent='Memeriksa akun...';try{await signInWithEmailAndPassword(auth,$('email').value.trim(),$('password').value)}catch(e){toast(e.code==='auth/invalid-credential'?'Email atau password salah.':e.code==='auth/too-many-requests'?'Terlalu banyak percobaan. Coba beberapa saat lagi.':'Login gagal: '+e.message)}finally{$('loginBtn').disabled=false;$('loginBtn').innerHTML='Masuk ke dashboard <span>→</span>'}};$('togglePassword').onclick=()=>{const p=$('password');p.type=p.type==='password'?'text':'password';$('togglePassword').textContent=p.type==='password'?'Lihat':'Tutup'};$('logoutBtn').onclick=()=>signOut(auth);
 $('debtDate').value=today();$('payDate').value=today();$('brand').onchange=renderProductOptions;$('product').onchange=syncPrice;$('qty').oninput=updateTotal;$('payTypeFilter').onchange=()=>{$('payBrandFilter').value='';$('payQty').value=1;renderSelects()};$('payBrandFilter').onchange=()=>{renderPaymentTransactionOptions();$('payQty').value=1;updateBalance()};$('payTransaction').onchange=updateBalance;$('payQty').oninput=updatePayPreview;$('debtSearch').oninput=renderDebts;$('statusFilter').onchange=renderDebts;$('paymentSearch').oninput=renderPayments;
 $('debtForm').onsubmit=async e=>{e.preventDefault();const p=products.find(x=>x.id===$('product').value),qty=Number($('qty').value),unit=priceFor(p||{});if(!p||qty<1||unit<=0)return toast('Pilih voucher dengan harga tersimpan lebih dari Rp0. Periksa Daftar Harga.');const transactionId=nextId();await addDoc(col('debts'),{transactionId,date:$('debtDate').value,voucherType:$('voucherType').value,brand:p.brand,productId:p.id,code:p.code,qty,unitPrice:unit,total:qty*unit,note:$('debtNote').value.trim(),createdAt:serverTimestamp()});$('qty').value=1;$('debtNote').value='';await loadAll();toast('Transaksi '+transactionId+' berhasil disimpan.')};
 $('paymentForm').onsubmit=async e=>{e.preventDefault();const transactionId=$('payTransaction').value,d=debts.find(x=>x.transactionId===transactionId),qty=Number($('payQty').value),left=remainingQty(transactionId);if(!d||!Number.isInteger(qty)||qty<1)return toast('Pilih transaksi dan masukkan jumlah voucher yang benar.');if(qty>left)return toast(`Jumlah melebihi sisa voucher (${left}).`);const amount=qty*Number(d.unitPrice||0);await addDoc(col('payments'),{transactionId,date:$('payDate').value,brand:d.brand,code:d.code,qty,unitPrice:Number(d.unitPrice||0),amount,note:$('payNote').value.trim(),createdAt:serverTimestamp()});$('payQty').value=1;$('payNote').value='';await loadAll();toast(`${qty} voucher untuk ${transactionId} berhasil dicatat.`)};
@@ -636,18 +636,8 @@ try{
  const fb=initializeApp(firebaseConfig);auth=getAuth(fb);db=getFirestore(fb);
  if(new URLSearchParams(location.search).has('p')){await showPublicPreview()}
  else{
-  const awayKey='utangVoucherAwayAt';
-  let awayTimer=null;
-  const logoutForAway=async()=>{if(auth.currentUser){try{sessionStorage.removeItem(awayKey);await signOut(auth)}catch(e){console.error('Auto logout:',e)}}};
-  const checkAway=()=>{const stamp=Number(sessionStorage.getItem(awayKey)||0);if(stamp&&Date.now()-stamp>=10000){logoutForAway();return true}return false};
-  const markAway=()=>{sessionStorage.setItem(awayKey,String(Date.now()));clearTimeout(awayTimer);awayTimer=setTimeout(logoutForAway,10000)};
-  const resumeCheck=()=>{if(checkAway())return;clearTimeout(awayTimer);sessionStorage.removeItem(awayKey)};
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)markAway();else resumeCheck()});
-  window.addEventListener('pagehide',markAway);
-  window.addEventListener('pageshow',resumeCheck);
   onAuthStateChanged(auth,async u=>{
    user=u;
-   if(u&&checkAway()){return}
    $('auth').classList.toggle('hidden',!!u);$('app').classList.toggle('hidden',!u);
    if(u){try{await loadAll();await seed();await loadAll();await seedKabelSPPrices();await loadAll()}catch(e){toast('Database: '+e.message);console.error(e)}}
   });
