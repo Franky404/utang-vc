@@ -156,6 +156,7 @@ main.shell{box-sizing:border-box;padding-left:clamp(12px,2.5vw,22px);padding-rig
  #voucherCountReceipt .receipt-row{display:flex;justify-content:space-between;gap:4px}
  #voucherCountReceipt .receipt-total{font-weight:bold}
 }
+ .price-table tr[data-price-row]{cursor:grab;touch-action:pan-y}.price-table tr.price-dragging{opacity:.45}.price-table tr.price-drop-target{outline:2px dashed #526dff;outline-offset:-2px}.drag-price{display:inline-block;color:#75809a;font-size:18px;cursor:grab;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -281,9 +282,9 @@ function voucherSummary(transactions,paymentRecords=[]){
   add(groups,type,brand,code,qty,amount);
  }}
  for(const pay of paymentRecords||[]){
-  const related=(transactions||[]).flatMap(tx=>(tx.items||[]).filter(v=>v.transactionId===pay.transactionId&&v.brand===pay.brand&&v.code===pay.code));
+  const related=(transactions||[]).flatMap(tx=>(tx.items||[]).filter(v=>v.transactionId===pay.transactionId));
   const type=(related[0]?.voucherType||pay.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok';
-  const brand=String(pay.brand||related[0]?.brand||'-'),code=String(pay.code||related[0]?.code||'-');
+  const brand=String(related[0]?.brand||pay.brand||'-'),code=String(related[0]?.code||pay.code||'-');
   const qty=Number(pay.qty)||0,amount=Number(pay.amount)||qty*(Number(pay.unitPrice)||0);
   if(qty>0||amount>0)add(paidGroups,type,brand,code,qty,amount,pay.date||'');
  }
@@ -377,13 +378,11 @@ async function seedKabelSPPrices(){
  await setDoc(markerRef,{version:17,completedAt:serverTimestamp()});
 }
 function priceFor(p){return Number(p.price??(Number(p.scratched)||Number(p.outside)||0))||0}
-const PRICE_ORDER_KEY='utangVoucherPriceOrderV35';
-function productOrderIds(){try{return JSON.parse(localStorage.getItem(PRICE_ORDER_KEY)||'[]')}catch{return []}}
-function orderedProducts(brand){const ids=productOrderIds(),list=products.filter(p=>p.brand===brand);return list.sort((a,b)=>{const ia=ids.indexOf(a.id),ib=ids.indexOf(b.id);if(ia>=0||ib>=0)return (ia<0?999999:ia)-(ib<0?999999:ib);return (initial[brand]||[]).indexOf(a.code)-(initial[brand]||[]).indexOf(b.code)})}
-function currentProduct(d){return products.find(p=>p.id===d.productId)||null}
-function displayBrand(d){return currentProduct(d)?.brand||d.brand||'-'}
-function displayCode(d){return currentProduct(d)?.code||d.code||'-'}
-
+function productForDebt(d){return d?.productId?products.find(p=>p.id===d.productId)||products.find(p=>p.brand===d.brand&&p.code===d.code):products.find(p=>p.brand===d?.brand&&p.code===d?.code)}
+function debtBrand(d){return productForDebt(d)?.brand||d?.brand||''}
+function debtCode(d){return productForDebt(d)?.code||d?.code||''}
+function productOrderIndex(brand,code){const list=orderedProductsForBrand(brand);const i=list.findIndex(p=>p.code===code);return i<0?999999:i}
+function sortByPriceList(a,b){const ab=Object.keys(initial).indexOf(debtBrand(a)),bb=Object.keys(initial).indexOf(debtBrand(b));if(ab!==bb)return (ab<0?999:ab)-(bb<0?999:bb);const ai=productOrderIndex(debtBrand(a),debtCode(a)),bi=productOrderIndex(debtBrand(b),debtCode(b));return ai-bi||String(b.date||'').localeCompare(String(a.date||''))}
 function renderAll(){
  const total=debts.reduce((a,d)=>a+Number(d.total||0),0),paid=payments.reduce((a,p)=>a+Number(p.amount||0),0),ids=[...new Set(debts.map(d=>d.transactionId).filter(Boolean))],settled=ids.filter(id=>remaining(id)<=0).length,left=total-paid,pct=total?Math.min(100,Math.max(0,paid/total*100)):0;
  $('totalDebt').textContent=rupiah(total);$('totalPaid').textContent=rupiah(paid);$('heroRemaining').textContent=rupiah(left);$('countDebt').textContent=ids.length;$('settledCount').textContent=settled;$('paidPercent').textContent=Math.round(pct)+'%';$('paidBar').style.width=pct+'%';$('paidCaption').textContent=`${rupiah(paid)} dari ${rupiah(total)} sudah dibayar.`;
@@ -393,7 +392,7 @@ function renderSelects(){
  const brands=Object.keys(initial).filter(b=>products.some(p=>p.brand===b));
  const opts=brands.map(b=>`<option value="${safe(b)}">${safe(b)}</option>`).join('');
  $('brand').innerHTML=opts;$('priceBrand').innerHTML=opts;
- const brandOrder=Object.keys(initial);const activeType=$('payTypeFilter')?.value||'Tergosok';const paymentBrands=[...new Set(debts.filter(d=>remainingQty(d.transactionId)>0&&((d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok')===activeType).map(d=>d.brand).filter(Boolean))].sort((a,b)=>brandOrder.indexOf(a)-brandOrder.indexOf(b));
+ const brandOrder=Object.keys(initial);const activeType=$('payTypeFilter')?.value||'Tergosok';const paymentBrands=[...new Set(debts.filter(d=>remainingQty(d.transactionId)>0&&((d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok')===activeType).map(d=>debtBrand(d)).filter(Boolean))].sort((a,b)=>brandOrder.indexOf(a)-brandOrder.indexOf(b));
  const selectedBrand=$('payBrandFilter').value;
  $('payBrandFilter').innerHTML='<option value="">Semua merek</option>'+paymentBrands.map(b=>`<option value="${safe(b)}">${safe(b)}</option>`).join('');
  if(paymentBrands.includes(selectedBrand))$('payBrandFilter').value=selectedBrand;
@@ -401,25 +400,25 @@ function renderSelects(){
 }
 function renderPaymentTransactionOptions(){
  const brand=$('payBrandFilter').value,current=$('payTransaction').value,type=$('payTypeFilter')?.value||'Tergosok';
- const ids=[...new Set(debts.filter(d=>remainingQty(d.transactionId)>0&&((d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok')===type&&(!brand||d.brand===brand)).map(d=>d.transactionId).filter(Boolean))].sort();
- $('payTransaction').innerHTML=ids.map(id=>{const d=debts.find(x=>x.transactionId===id);return `<option value="${safe(id)}">${safe(id)} · ${safe(d?.brand||'')} ${safe(d?.code||'')} · ${remainingQty(id)} voucher tersisa</option>`}).join('')||'<option value="">Tidak ada voucher yang belum dibayar</option>';
+ const ids=[...new Set(debts.filter(d=>remainingQty(d.transactionId)>0&&((d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok')===type&&(!brand||debtBrand(d)===brand)).map(d=>d.transactionId).filter(Boolean))].sort();
+ $('payTransaction').innerHTML=ids.map(id=>{const d=debts.find(x=>x.transactionId===id);return `<option value="${safe(id)}">${safe(id)} · ${safe(debtBrand(d)||'')} ${safe(debtCode(d)||'')} · ${remainingQty(id)} voucher tersisa</option>`}).join('')||'<option value="">Tidak ada voucher yang belum dibayar</option>';
  if(ids.includes(current))$('payTransaction').value=current;
 }
-function renderProductOptions(){const list=orderedProducts($('brand').value);$('product').innerHTML=list.map(p=>`<option value="${p.id}">${safe(p.code)} — ${rupiah(priceFor(p))}</option>`).join('');syncPrice()}
+function renderProductOptions(){const list=orderedProductsForBrand($('brand').value);$('product').innerHTML=list.map(p=>`<option value="${p.id}">${safe(p.code)} — ${rupiah(priceFor(p))}</option>`).join('');syncPrice()}
 function syncPrice(){updateTotal()}
 function updateTotal(){const p=products.find(x=>x.id===$('product').value);$('lineTotal').value=rupiah((Number($('qty').value)||0)*priceFor(p||{}))}
 function updateBalance(){const id=$('payTransaction').value,d=debts.find(x=>x.transactionId===id);if(!id||!d){$('selectedBalance').textContent='Pilih transaksi yang masih memiliki voucher belum dibayar.';$('payVoucherType').value='';$('payQty').max=1;$('payAmountPreview').value=rupiah(0);return}
- const left=remainingQty(id);$('payVoucherType').value=`${d.brand} ${d.code}`;$('payQty').max=String(left);if(Number($('payQty').value)>left)$('payQty').value=left||1;$('selectedBalance').textContent=`${id} · ${d.brand} ${d.code} · Sisa ${left} dari ${debtQty(id)} voucher · Sisa nilai ${rupiah(remaining(id))}`;updatePayPreview()}
+ const left=remainingQty(id);$('payVoucherType').value=`${debtBrand(d)} ${debtCode(d)}`;$('payQty').max=String(left);if(Number($('payQty').value)>left)$('payQty').value=left||1;$('selectedBalance').textContent=`${id} · ${debtBrand(d)} ${debtCode(d)} · Sisa ${left} dari ${debtQty(id)} voucher · Sisa nilai ${rupiah(remaining(id))}`;updatePayPreview()}
 function updatePayPreview(){const id=$('payTransaction').value,d=debts.find(x=>x.transactionId===id),qty=Number($('payQty').value)||0;$('payAmountPreview').value=rupiah(qty*Number(d?.unitPrice||0))}
-function renderDebts(){const term=$('debtSearch').value.toLowerCase(),filter=$('statusFilter').value;const rows=debts.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).filter(d=>{const rem=remaining(d.transactionId);return(`${d.transactionId} ${d.brand} ${d.code} ${d.voucherType||""}`).toLowerCase().includes(term)&&(filter==='all'||(filter==='paid'?rem<=0:rem>0))}).map(d=>{const rem=remaining(d.transactionId);return`<tr><td><b>${safe(d.transactionId||'—')}</b></td><td>${safe(d.date)}</td><td>${safe(displayBrand(d))} ${safe(displayCode(d))}<div class="hint">${safe(d.voucherType||"-")}</div></td><td>${d.qty}</td><td>${rupiah(d.total)}</td><td>${rupiah(rem)}</td><td><span class="pill ${rem<=0?'green':'orange'}">${rem<=0?'Lunas':'Berjalan'}</span></td><td><div class="actions"><button class="small danger" data-deldebt="${d.id}">Hapus</button></div></td></tr>`}).join('');$('debtList').innerHTML=rows?`<table><thead><tr><th>ID transaksi</th><th>Tanggal</th><th>Voucher</th><th>Qty</th><th>Total</th><th>Sisa ID</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada transaksi yang cocok.</div>'}
-function renderPayments(){const term=$('paymentSearch').value.toLowerCase(),rows=payments.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).filter(p=>(p.transactionId||'').toLowerCase().includes(term)).map(p=>{const d=debts.find(x=>x.transactionId===p.transactionId);return `<tr><td>${safe(p.date)}</td><td><b>${safe(p.transactionId||'—')}</b></td><td>${safe(d?displayBrand(d):(p.brand||''))} ${safe(d?displayCode(d):(p.code||''))}<div class="hint">${safe(d?.voucherType||'-')}</div></td><td>${p.qty===undefined?'Riwayat lama':Number(p.qty)+' voucher'}</td><td>${rupiah(p.amount)}</td><td>${safe(p.note||'-')}</td><td><button class="small danger" data-delpay="${p.id}">Hapus</button></td></tr>`}).join('');$('paymentList').innerHTML=rows?`<table><thead><tr><th>Tanggal</th><th>ID transaksi</th><th>Voucher</th><th>Jumlah dibayar</th><th>Nilai</th><th>Catatan</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada pembayaran.</div>'}
+function renderDebts(){const term=$('debtSearch').value.toLowerCase(),filter=$('statusFilter').value;const rows=debts.slice().sort(sortByPriceList).filter(d=>{const rem=remaining(d.transactionId),brand=debtBrand(d),code=debtCode(d);return(`${d.transactionId} ${brand} ${code} ${d.voucherType||""}`).toLowerCase().includes(term)&&(filter==='all'||(filter==='paid'?rem<=0:rem>0))}).map(d=>{const rem=remaining(d.transactionId),brand=debtBrand(d),code=debtCode(d);return`<tr><td><b>${safe(d.transactionId||'—')}</b></td><td>${safe(d.date)}</td><td>${safe(brand)} ${safe(code)}<div class="hint">${safe(d.voucherType||"-")}</div></td><td>${d.qty}</td><td>${rupiah(d.total)}</td><td>${rupiah(rem)}</td><td><span class="pill ${rem<=0?'green':'orange'}">${rem<=0?'Lunas':'Berjalan'}</span></td><td><div class="actions"><button class="small danger" data-deldebt="${d.id}">Hapus</button></div></td></tr>`}).join('');$('debtList').innerHTML=rows?`<table><thead><tr><th>ID transaksi</th><th>Tanggal</th><th>Voucher</th><th>Qty</th><th>Total</th><th>Sisa ID</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada transaksi yang cocok.</div>'}
+function renderPayments(){const term=$('paymentSearch').value.toLowerCase(),rows=payments.slice().sort((a,b)=>{const da=debts.find(x=>x.transactionId===a.transactionId),db=debts.find(x=>x.transactionId===b.transactionId);return sortByPriceList(da||a,db||b)||(b.date||'').localeCompare(a.date||'')}).filter(p=>(p.transactionId||'').toLowerCase().includes(term)).map(p=>{const d=debts.find(x=>x.transactionId===p.transactionId),brand=d?debtBrand(d):(p.brand||''),code=d?debtCode(d):(p.code||'');return `<tr><td>${safe(p.date)}</td><td><b>${safe(p.transactionId||'—')}</b></td><td>${safe(brand)} ${safe(code)}<div class="hint">${safe(d?.voucherType||'-')}</div></td><td>${p.qty===undefined?'Riwayat lama':Number(p.qty)+' voucher'}</td><td>${rupiah(p.amount)}</td><td>${safe(p.note||'-')}</td><td><button class="small danger" data-delpay="${p.id}">Hapus</button></td></tr>`}).join('');$('paymentList').innerHTML=rows?`<table><thead><tr><th>Tanggal</th><th>ID transaksi</th><th>Voucher</th><th>Jumlah dibayar</th><th>Nilai</th><th>Catatan</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada pembayaran.</div>'}
 const countBrandOrder=['Kabel & SP','SM','B.YU','TRI','XL','IM3','TSEL','AXIS'];
 function renderVoucherCount(){
  const grouped={};
  for(const d of debts){
   const qty=remainingQty(d.transactionId);
   if(qty<=0)continue;
-  const brand=String(displayBrand(d)||'').trim(),code=String(displayCode(d)||'').trim();
+  const brand=String(debtBrand(d)||'').trim(),code=String(debtCode(d)||'').trim();
   const type=String(d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok';
   if(!brand||!code)continue;
   const key=brand+'|'+type+'|'+code;
@@ -434,7 +433,7 @@ function renderVoucherCount(){
   const sections=['Di luar','Tergosok'].map(type=>{
    const rows=Object.entries(grouped).filter(([key,qty])=>key.startsWith(brand+'|'+type+'|')&&qty>0)
     .map(([key,qty])=>({code:key.split('|').slice(2).join('|'),qty}))
-    .sort((a,b)=>{const order=orderedProducts(brand).map(p=>p.code);return order.indexOf(a.code)-order.indexOf(b.code)});
+    .sort((a,b)=>productOrderIndex(brand,a.code)-productOrderIndex(brand,b.code));
    if(!rows.length)return '';
    return `<div class="count-type"><h4>${type==='Di luar'?'DI LUAR':'DI TERGOSOK'}</h4><div class="count-list">${rows.map(r=>`<div class="count-row"><span>${safe(r.code)}</span><b>${r.qty}</b></div>`).join('')}</div></div>`;
   }).join('');
@@ -447,7 +446,7 @@ function buildVoucherCountReceipt(){
  for(const d of debts){
   const qty=remainingQty(d.transactionId);
   if(qty<=0)continue;
-  const brand=String(displayBrand(d)||'').trim(),code=String(displayCode(d)||'').trim();
+  const brand=String(debtBrand(d)||'').trim(),code=String(debtCode(d)||'').trim();
   const type=String(d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok';
   if(!brand||!code)continue;
   const key=brand+'|'+type+'|'+code;
@@ -460,7 +459,7 @@ function buildVoucherCountReceipt(){
   const sections=['Di luar','Tergosok'].map(type=>{
    const rows=Object.entries(grouped).filter(([key,qty])=>key.startsWith(brand+'|'+type+'|')&&qty>0)
     .map(([key,qty])=>({code:key.split('|').slice(2).join('|'),qty}))
-    .sort((a,b)=>(initial[brand]||[]).indexOf(a.code)-(initial[brand]||[]).indexOf(b.code));
+    .sort((a,b)=>productOrderIndex(brand,a.code)-productOrderIndex(brand,b.code));
    if(!rows.length)return '';
    const sum=rows.reduce((s,r)=>s+r.qty,0);total+=sum;
    return `<div class="receipt-type">${type.toUpperCase()}</div>${rows.map(r=>`<div class="receipt-row"><span>${safe(r.code)}</span><span>${r.qty}</span></div>`).join('')}<div class="receipt-row receipt-total"><span>Subtotal</span><span>${sum}</span></div>`;
@@ -509,7 +508,7 @@ $('printVoucherCount').onclick=async()=>{
   const grouped={};
   for(const d of debts){
    const qty=remainingQty(d.transactionId);if(qty<=0)continue;
-   const brand=String(displayBrand(d)||'').trim(),code=String(displayCode(d)||'').trim();
+   const brand=String(debtBrand(d)||'').trim(),code=String(debtCode(d)||'').trim();
    const type=String(d.voucherType||'Tergosok').toLowerCase().includes('luar')?'Di luar':'Tergosok';
    if(!brand||!code)continue;
    const key=brand+'|'+type+'|'+code;grouped[key]=(grouped[key]||0)+qty;
@@ -525,7 +524,7 @@ $('printVoucherCount').onclick=async()=>{
    for(const type of ['Di luar','Tergosok']){
     const rows=Object.entries(grouped).filter(([k,q])=>k.startsWith(brand+'|'+type+'|')&&q>0)
      .map(([k,q])=>({code:k.split('|').slice(2).join('|'),qty:q}))
-     .sort((a,b)=>(initial[brand]||[]).indexOf(a.code)-(initial[brand]||[]).indexOf(b.code));
+     .sort((a,b)=>productOrderIndex(brand,a.code)-productOrderIndex(brand,b.code));
     if(!rows.length)continue;
     bytes.push(0x1b,0x45,0x01);pushText(type.toUpperCase()+'\n');bytes.push(0x1b,0x45,0x00);
     for(const r of rows){pushText(r.code+' : '+r.qty+'\n');total+=r.qty}
@@ -540,17 +539,25 @@ $('printVoucherCount').onclick=async()=>{
  }catch(e){toast(e.message||'Gagal mencetak struk.');}
 };
 
-function renderPrices(){const brandOrder=Object.keys(initial);const rows=products.slice().sort((a,b)=>brandOrder.indexOf(a.brand)-brandOrder.indexOf(b.brand)||orderedProducts(a.brand).findIndex(p=>p.id===a.id)-orderedProducts(b.brand).findIndex(p=>p.id===b.id)).map(p=>`<tr draggable="true" data-price-row="${p.id}" style="cursor:grab"><td>⠿ <b>${safe(p.brand)}</b></td><td>${safe(p.code)}</td><td><b>${rupiah(priceFor(p))}</b></td><td><div class="actions"><button class="small secondary" data-edit="${p.id}">Edit</button><button class="small danger" data-delprod="${p.id}">Hapus</button></div></td></tr>`).join('');$('priceList').innerHTML=rows?`<table class="price-table"><thead><tr><th>Merek / geser</th><th>Nominal</th><th>Harga</th><th></th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada harga.</div>';bindPriceDrag()}
-function bindPriceDrag(){const body=$('priceList').querySelector('tbody');if(!body)return;let dragged=null;body.querySelectorAll('[data-price-row]').forEach(row=>{row.addEventListener('dragstart',e=>{dragged=row;row.style.opacity='.45;e.dataTransfer.effectAllowed='move'});row.addEventListener('dragend',()=>{row.style.opacity='';dragged=null});row.addEventListener('dragover',e=>{e.preventDefault();if(!dragged||dragged===row)return;const r=row.getBoundingClientRect();body.insertBefore(dragged,e.clientY<r.top+r.height/2?row:row.nextSibling)});row.addEventListener('drop',e=>{e.preventDefault();const ids=[...body.querySelectorAll('[data-price-row]')].map(x=>x.dataset.priceRow);localStorage.setItem(PRICE_ORDER_KEY,JSON.stringify(ids));renderProductOptions();renderVoucherCount();toast('Urutan harga voucher disimpan.')})})}
-function renderRecent(){const rows=debts.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,6).map(d=>`<tr><td><b>${safe(d.transactionId)}</b></td><td>${safe(displayBrand(d))} ${safe(displayCode(d))}</td><td>${rupiah(d.total)}</td><td><span class="pill ${remaining(d.transactionId)<=0?'green':'orange'}">${remaining(d.transactionId)<=0?'Lunas':'Berjalan'}</span></td></tr>`).join('');$('recentList').innerHTML=rows?`<div class="tablewrap"><table><thead><tr><th>ID</th><th>Voucher</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="empty">Belum ada aktivitas.</div>'}
+const PRICE_DRAG_ORDER_KEY='utangVoucherPriceDragOrderV35';
+function getPriceDragOrder(){try{return JSON.parse(localStorage.getItem(PRICE_DRAG_ORDER_KEY)||'{}')}catch(e){return {}}}
+function savePriceDragOrder(order){try{localStorage.setItem(PRICE_DRAG_ORDER_KEY,JSON.stringify(order))}catch(e){}}
+function orderedProductsForBrand(brand){const base=initial[brand]||[],custom=getPriceDragOrder()[brand]||[];return products.filter(p=>p.brand===brand).sort((a,b)=>{const ai=custom.indexOf(a.id),bi=custom.indexOf(b.id);if(ai>=0||bi>=0)return (ai<0?999999:ai)-(bi<0?999999:bi);return base.indexOf(a.code)-base.indexOf(b.code)})}
+function renderPrices(){const brandOrder=Object.keys(initial);const rows=brandOrder.flatMap(brand=>orderedProductsForBrand(brand)).concat(products.filter(p=>!brandOrder.includes(p.brand))).map(p=>`<tr draggable="true" data-price-row="${p.id}" data-price-brand="${safe(p.brand)}"><td><span class="drag-price" aria-label="Geser urutan">☷</span> <b>${safe(p.brand)}</b></td><td>${safe(p.code)}</td><td><b>${rupiah(priceFor(p))}</b></td><td><div class="actions"><button class="small secondary" data-edit="${p.id}">Edit</button><button class="small danger" data-delprod="${p.id}">Hapus</button></div></td></tr>`).join('');$('priceList').innerHTML=rows?`<p class="hint">Tekan dan geser baris voucher untuk mengatur urutan. Urutan ini juga dipakai pada pilihan voucher saat mencatat transaksi.</p><table class="price-table"><thead><tr><th>Merek</th><th>Nominal</th><th>Harga</th><th></th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">Belum ada harga.</div>'}
+function renderRecent(){const rows=debts.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,6).map(d=>`<tr><td><b>${safe(d.transactionId)}</b></td><td>${safe(debtBrand(d))} ${safe(debtCode(d))}</td><td>${rupiah(d.total)}</td><td><span class="pill ${remaining(d.transactionId)<=0?'green':'orange'}">${remaining(d.transactionId)<=0?'Lunas':'Berjalan'}</span></td></tr>`).join('');$('recentList').innerHTML=rows?`<div class="tablewrap"><table><thead><tr><th>ID</th><th>Voucher</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="empty">Belum ada aktivitas.</div>'}
 function go(tab){document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));['dashboard','transactions','payments','counting','prices','reports'].forEach(t=>$('tab-'+t).classList.toggle('hidden',t!==tab))}
-$('loginForm').onsubmit=async e=>{e.preventDefault();sessionStorage.removeItem('utangVoucherAwayAt');$('loginBtn').disabled=true;$('loginBtn').textContent='Memeriksa akun...';try{await signInWithEmailAndPassword(auth,$('email').value.trim(),$('password').value)}catch(e){toast(e.code==='auth/invalid-credential'?'Email atau password salah.':e.code==='auth/too-many-requests'?'Terlalu banyak percobaan. Coba beberapa saat lagi.':'Login gagal: '+e.message)}finally{$('loginBtn').disabled=false;$('loginBtn').innerHTML='Masuk ke dashboard <span>→</span>'}};$('togglePassword').onclick=()=>{const p=$('password');p.type=p.type==='password'?'text':'password';$('togglePassword').textContent=p.type==='password'?'Lihat':'Tutup'};$('logoutBtn').onclick=()=>signOut(auth);
+$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginBtn').disabled=true;$('loginBtn').textContent='Memeriksa akun...';try{await signInWithEmailAndPassword(auth,$('email').value.trim(),$('password').value)}catch(e){toast(e.code==='auth/invalid-credential'?'Email atau password salah.':e.code==='auth/too-many-requests'?'Terlalu banyak percobaan. Coba beberapa saat lagi.':'Login gagal: '+e.message)}finally{$('loginBtn').disabled=false;$('loginBtn').innerHTML='Masuk ke dashboard <span>→</span>'}};$('togglePassword').onclick=()=>{const p=$('password');p.type=p.type==='password'?'text':'password';$('togglePassword').textContent=p.type==='password'?'Lihat':'Tutup'};$('logoutBtn').onclick=()=>signOut(auth);
 $('debtDate').value=today();$('payDate').value=today();$('brand').onchange=renderProductOptions;$('product').onchange=syncPrice;$('qty').oninput=updateTotal;$('payTypeFilter').onchange=()=>{$('payBrandFilter').value='';$('payQty').value=1;renderSelects()};$('payBrandFilter').onchange=()=>{renderPaymentTransactionOptions();$('payQty').value=1;updateBalance()};$('payTransaction').onchange=updateBalance;$('payQty').oninput=updatePayPreview;$('debtSearch').oninput=renderDebts;$('statusFilter').onchange=renderDebts;$('paymentSearch').oninput=renderPayments;
 $('debtForm').onsubmit=async e=>{e.preventDefault();const p=products.find(x=>x.id===$('product').value),qty=Number($('qty').value),unit=priceFor(p||{});if(!p||qty<1||unit<=0)return toast('Pilih voucher dengan harga tersimpan lebih dari Rp0. Periksa Daftar Harga.');const transactionId=nextId();await addDoc(col('debts'),{transactionId,date:$('debtDate').value,voucherType:$('voucherType').value,brand:p.brand,productId:p.id,code:p.code,qty,unitPrice:unit,total:qty*unit,note:$('debtNote').value.trim(),createdAt:serverTimestamp()});$('qty').value=1;$('debtNote').value='';await loadAll();toast('Transaksi '+transactionId+' berhasil disimpan.')};
 $('paymentForm').onsubmit=async e=>{e.preventDefault();const transactionId=$('payTransaction').value,d=debts.find(x=>x.transactionId===transactionId),qty=Number($('payQty').value),left=remainingQty(transactionId);if(!d||!Number.isInteger(qty)||qty<1)return toast('Pilih transaksi dan masukkan jumlah voucher yang benar.');if(qty>left)return toast(`Jumlah melebihi sisa voucher (${left}).`);const amount=qty*Number(d.unitPrice||0);await addDoc(col('payments'),{transactionId,date:$('payDate').value,brand:d.brand,code:d.code,qty,unitPrice:Number(d.unitPrice||0),amount,note:$('payNote').value.trim(),createdAt:serverTimestamp()});$('payQty').value=1;$('payNote').value='';await loadAll();toast(`${qty} voucher untuk ${transactionId} berhasil dicatat.`)};
 $('priceForm').onsubmit=async e=>{e.preventDefault();const id=$('editProductId').value,brand=$('priceBrand').value,code=$('priceCode').value.trim();if(!brand||!code)return toast('Pilih merek dan isi nominal voucher.');const price=Math.max(0,Number($('priceValue').value)||0),data={brand,code,price,updatedAt:serverTimestamp()};const submit=$('priceForm').querySelector('button[type="submit"]');submit.disabled=true;try{if(id){await updateDoc(doc(db,'users',user.uid,'products',id),{...data,scratched:deleteField(),outside:deleteField()})}else{await addDoc(col('products'),{...data,createdAt:serverTimestamp()})}clearPrice();await loadAll();toast(id?'Perubahan harga berhasil disimpan.':'Harga baru berhasil ditambahkan.')}catch(err){toast('Gagal menyimpan harga: '+err.message)}finally{submit.disabled=false}};
 function clearPrice(){$('editProductId').value='';$('priceCode').value='';$('priceValue').value='';$('priceForm').classList.remove('price-editing');$('priceForm').querySelector('button[type=submit]').textContent='Simpan harga'}
 $('cancelEdit').onclick=clearPrice;
+let draggedPriceRow=null;
+document.addEventListener('dragstart',e=>{const row=e.target.closest('[data-price-row]');if(!row)return;draggedPriceRow=row;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',row.dataset.priceRow);row.classList.add('price-dragging')});
+document.addEventListener('dragend',()=>{if(draggedPriceRow)draggedPriceRow.classList.remove('price-dragging');draggedPriceRow=null;document.querySelectorAll('.price-drop-target').forEach(x=>x.classList.remove('price-drop-target'))});
+document.addEventListener('dragover',e=>{const row=e.target.closest('[data-price-row]');if(!row||!draggedPriceRow||row===draggedPriceRow||row.dataset.priceBrand!==draggedPriceRow.dataset.priceBrand)return;e.preventDefault();e.dataTransfer.dropEffect='move';document.querySelectorAll('.price-drop-target').forEach(x=>x.classList.remove('price-drop-target'));row.classList.add('price-drop-target')});
+document.addEventListener('drop',e=>{const target=e.target.closest('[data-price-row]');if(!target||!draggedPriceRow||target===draggedPriceRow||target.dataset.priceBrand!==draggedPriceRow.dataset.priceBrand)return;e.preventDefault();const tbody=target.parentElement,rect=target.getBoundingClientRect();if(e.clientY>rect.top+rect.height/2)target.after(draggedPriceRow);else target.before(draggedPriceRow);const brand=draggedPriceRow.dataset.priceBrand,order=[...tbody.querySelectorAll('[data-price-row]')].map(r=>r.dataset.priceRow),saved=getPriceDragOrder();saved[brand]=order;savePriceDragOrder(saved);renderProductOptions();toast('Urutan harga voucher disimpan.');});
 document.addEventListener('click',async e=>{
  const t=e.target.closest('[data-tab],[data-goto],[data-copyall],[data-copytext],[data-deldebt],[data-delpay],[data-edit],[data-delprod]');
  if(!t)return;
@@ -558,14 +565,14 @@ document.addEventListener('click',async e=>{
  if(t.dataset.goto){go(t.dataset.goto);return}
  if(t.dataset.copytext){
   if(!debts.length){toast('Belum ada utang untuk dikirim.');return}
-  const message=voucherSummary([{items:debts.map(d=>({transactionId:d.transactionId,brand:displayBrand(d),code:displayCode(d),voucherType:d.voucherType||'Tergosok',qty:Number(d.qty)||0,unitPrice:Number(d.unitPrice)||0,total:Number(d.total)||0}))}],payments);
+  const message=voucherSummary([{items:debts.map(d=>({transactionId:d.transactionId,brand:debtBrand(d),code:debtCode(d),voucherType:d.voucherType||'Tergosok',qty:Number(d.qty)||0,unitPrice:Number(d.unitPrice)||0,total:Number(d.total)||0}))}],payments);
   const waUrl='https://wa.me/?text='+encodeURIComponent(message);
   window.open(waUrl,'_blank');
   return;
  }
  if(t.dataset.copyall){
   const ids=[...new Set(debts.map(d=>d.transactionId).filter(Boolean))];
-  const items=ids.map(id=>{const group=debts.filter(d=>d.transactionId===id);const total=group.reduce((n,d)=>n+Number(d.total||0),0);const paid=paidTotal(id);return{id,date:group[0]?.date||'',items:group.map(d=>({transactionId:d.transactionId,brand:displayBrand(d),code:displayCode(d),voucherType:d.voucherType||'Tergosok',qty:Number(d.qty||0),unitPrice:Number(d.unitPrice||0),total:Number(d.total||0)})),qty:group.reduce((n,d)=>n+Number(d.qty||0),0),total,paid,remaining:total-paid,status:total-paid<=0?'LUNAS':'BELUM LUNAS'}});
+  const items=ids.map(id=>{const group=debts.filter(d=>d.transactionId===id);const total=group.reduce((n,d)=>n+Number(d.total||0),0);const paid=paidTotal(id);return{id,date:group[0]?.date||'',items:group.map(d=>({transactionId:d.transactionId,brand:debtBrand(d),code:debtCode(d),voucherType:d.voucherType||'Tergosok',qty:Number(d.qty||0),unitPrice:Number(d.unitPrice||0),total:Number(d.total||0)})),qty:group.reduce((n,d)=>n+Number(d.qty||0),0),total,paid,remaining:total-paid,status:total-paid<=0?'LUNAS':'BELUM LUNAS'}});
   if(!items.length){toast('Belum ada transaksi untuk dibagikan.');return}
   const paymentHistory=payments.map(p=>({transactionId:p.transactionId,brand:p.brand,code:p.code,qty:Number(p.qty)||0,unitPrice:Number(p.unitPrice)||0,amount:Number(p.amount)||0,date:p.date||''}));
   const payload={kind:'all-debts',createdAt:new Date().toISOString(),items,payments:paymentHistory,total:items.reduce((n,x)=>n+x.total,0),paid:items.reduce((n,x)=>n+x.paid,0),remaining:items.reduce((n,x)=>n+x.remaining,0)};
@@ -607,7 +614,7 @@ document.addEventListener('click',async e=>{
  if(t.dataset.delprod&&confirm('Hapus harga voucher?')){await deleteDoc(doc(db,'users',user.uid,'products',t.dataset.delprod));await loadAll();toast('Harga dihapus.');return}
 });
 $('exportJson').onclick=()=>{const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');download(`utang-voucher-backup-${date}.json`,JSON.stringify({version:2,exportedAt:now.toISOString(),products,debts,payments},null,2),'application/json')};
-$('exportCsv').onclick=()=>{const lines=[['ID Transaksi','Tanggal','Merek','Nominal','Jumlah','Harga Satuan','Total','Total Dibayar','Sisa','Status'],...debts.map(d=>[d.transactionId,d.date,d.brand,d.code,d.qty,d.unitPrice,d.total,paidTotal(d.transactionId),remaining(d.transactionId),remaining(d.transactionId)<=0?'Lunas':'Berjalan'])];download('laporan-voucher.csv','\ufeff'+lines.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\n'),'text/csv;charset=utf-8')};
+$('exportCsv').onclick=()=>{const lines=[['ID Transaksi','Tanggal','Merek','Nominal','Jumlah','Harga Satuan','Total','Total Dibayar','Sisa','Status'],...debts.map(d=>[d.transactionId,d.date,debtBrand(d),debtCode(d),d.qty,d.unitPrice,d.total,paidTotal(d.transactionId),remaining(d.transactionId),remaining(d.transactionId)<=0?'Lunas':'Berjalan'])];download('laporan-voucher.csv','\ufeff'+lines.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\n'),'text/csv;charset=utf-8')};
 function download(name,data,type){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;a.click();URL.revokeObjectURL(url)}
 $('importJson').onclick=async()=>{const f=$('importFile').files[0];if(!f)return toast('Pilih file backup JSON.');try{const x=JSON.parse(await f.text());if(!Array.isArray(x.products)||!Array.isArray(x.debts)||!Array.isArray(x.payments))throw Error('Format backup tidak valid.');if(!confirm('Tambahkan seluruh data dari backup ke database?'))return;for(const p of x.products){const{ id,...data}=p;await addDoc(col('products'),data)}for(const d of x.debts){const{ id,...data}=d;await addDoc(col('debts'),data)}for(const p of x.payments){const{ id,...data}=p;await addDoc(col('payments'),data)}await loadAll();toast('Backup berhasil diimpor.')}catch(e){toast('Gagal impor: '+e.message)}};
 async function showPublicPreview(){
@@ -636,8 +643,18 @@ try{
  const fb=initializeApp(firebaseConfig);auth=getAuth(fb);db=getFirestore(fb);
  if(new URLSearchParams(location.search).has('p')){await showPublicPreview()}
  else{
+  const awayKey='utangVoucherAwayAt';
+  let awayTimer=null;
+  const logoutForAway=async()=>{if(auth.currentUser){try{sessionStorage.removeItem(awayKey);await signOut(auth)}catch(e){console.error('Auto logout:',e)}}};
+  const checkAway=()=>{const stamp=Number(sessionStorage.getItem(awayKey)||0);if(stamp&&Date.now()-stamp>=10000){logoutForAway();return true}return false};
+  const markAway=()=>{sessionStorage.setItem(awayKey,String(Date.now()));clearTimeout(awayTimer);awayTimer=setTimeout(logoutForAway,10000)};
+  const resumeCheck=()=>{if(checkAway())return;clearTimeout(awayTimer);sessionStorage.removeItem(awayKey)};
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)markAway();else resumeCheck()});
+  window.addEventListener('pagehide',markAway);
+  window.addEventListener('pageshow',resumeCheck);
   onAuthStateChanged(auth,async u=>{
    user=u;
+   if(u&&checkAway()){return}
    $('auth').classList.toggle('hidden',!!u);$('app').classList.toggle('hidden',!u);
    if(u){try{await loadAll();await seed();await loadAll();await seedKabelSPPrices();await loadAll()}catch(e){toast('Database: '+e.message);console.error(e)}}
   });
